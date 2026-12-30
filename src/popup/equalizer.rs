@@ -16,11 +16,13 @@ const HEIGHT: i32 = 330;
 const TRACK_TOP: i32 = 152;
 const TRACK_BOTTOM: i32 = 296;
 
-const PRESETS: [[i8; 10]; 4] = [
+const PRESETS: [[i8; 10]; 5] = [
     [0; 10],
     [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
     [-3, -2, -1, 1, 3, 4, 4, 2, 0, -1],
     [0, 0, 0, 0, 0, 1, 2, 4, 5, 6],
+    // Шаги в шутерах: меньше гула, чуть больше шорохов.
+    [-6, -5, -4, -2, 0, 1, 3, 3, 1, 0],
 ];
 
 pub(super) struct View {
@@ -51,8 +53,8 @@ fn switch(layout: &Layout) -> RECT {
 }
 
 fn preset(layout: &Layout, i: usize) -> RECT {
-    let left = 16 + i as i32 * 83;
-    rect(layout, left, 88, left + 79, 118)
+    let left = 16 + i as i32 * 66;
+    rect(layout, left, 88, left + 64, 118)
 }
 
 fn column(layout: &Layout, i: usize) -> RECT {
@@ -272,7 +274,7 @@ impl Popup {
             DT_CENTER,
         );
 
-        let names = [text.flat, text.bass, text.voice, text.treble];
+        let names = [text.flat, text.bass, text.voice, text.treble, text.steps];
         for (i, name) in names.into_iter().enumerate() {
             let chosen = setting.enabled && setting.gains == PRESETS[i];
             let color = if chosen { theme.active } else { theme.hover };
