@@ -13,6 +13,7 @@ Written in Rust on plain Win32, with no GUI framework. The executable is about 2
 - Volume and mute for every active device.
 - Popup that slides out from the taskbar and follows the Windows light or dark theme.
 - Tray icon that shows the output volume level and mute state.
+- Optional start with Windows.
 - English and Russian interface.
 - A command line tool for scripts.
 
@@ -23,7 +24,7 @@ Run `audio-switcher.exe`. It lives in the notification area; running it again op
 | Action | Result |
 |---|---|
 | Left click the tray icon | Open the popup |
-| Right click the tray icon | Quick device switching, language, exit |
+| Right click the tray icon | Quick device switching, start with Windows, language, exit |
 | Click a device name | Make it the default |
 | Click the speaker or microphone icon | Mute or unmute |
 | Drag a slider or use the mouse wheel | Change the volume |

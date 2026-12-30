@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{HSTRING, Owned, PCWSTR, Result, w};
 
+use crate::autostart::Autostart;
 use crate::icon::{self, SpeakerIcon};
 use crate::{popup, show_error};
 
@@ -212,9 +213,12 @@ fn show_menu(hwnd: HWND, point: POINT) -> Result<()> {
     let devices = audio.all_devices()?;
     let lang = Lang::current();
     let text = lang.text();
-    // Номера команд: устройства с единицы, затем выход, затем языки.
+    let autostart = Autostart::current()?;
+    let autostart_on = autostart.enabled();
+    // Номера команд: устройства с единицы, затем выход, автозапуск и языки.
     let exit = devices.len() + 1;
-    let first_lang = exit + 1;
+    let toggle_autostart = exit + 1;
+    let first_lang = toggle_autostart + 1;
     let command = unsafe {
         let menu = Owned::new(CreatePopupMenu()?);
         for direction in [Direction::Output, Direction::Input] {
@@ -234,6 +238,9 @@ fn show_menu(hwnd: HWND, point: POINT) -> Result<()> {
             }
             AppendMenuW(*menu, MF_SEPARATOR, 0, None)?;
         }
+        let checked = if autostart_on { MF_CHECKED } else { MF_STRING };
+        let title = HSTRING::from(text.autostart);
+        AppendMenuW(*menu, MF_STRING | checked, toggle_autostart, &title)?;
         let languages = Owned::new(CreatePopupMenu()?);
         for (i, item) in Lang::ALL.into_iter().enumerate() {
             let checked = if item == lang { MF_CHECKED } else { MF_STRING };
@@ -255,6 +262,8 @@ fn show_menu(hwnd: HWND, point: POINT) -> Result<()> {
     };
     if command == exit {
         unsafe { DestroyWindow(hwnd)? };
+    } else if command == toggle_autostart {
+        autostart.set(!autostart_on)?;
     } else if let Some(lang) = command
         .checked_sub(first_lang)
         .and_then(|i| Lang::ALL.get(i))

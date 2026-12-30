@@ -32,6 +32,7 @@
 | `src/audio.rs` | Core Audio: устройства, громкость, mute, уведомления |
 | `src/lang.rs` | языки интерфейса |
 | `src/main.rs`, `src/tray.rs` | запуск, иконка в трее, меню |
+| `src/autostart.rs` | autostart |
 | `src/popup.rs` | окно с ползунками |
 | `src/theme.rs` | цвета, шрифты, значки окна |
 | `src/icon.rs` | значок в трее |
