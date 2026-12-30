@@ -33,8 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{Error, Owned, PCWSTR, Result, w};
 
+use crate::apo::{self, Apo};
 use crate::show_error;
 use crate::theme::{self, Theme, draw_text};
+
+mod equalizer;
 
 const CLASS: PCWSTR = w!("AudioSwitcher.Popup");
 const REFRESH_TIMER: usize = 1;
@@ -47,6 +50,7 @@ const FADE: Duration = Duration::from_millis(220);
 const SLIDE: Duration = Duration::from_millis(250);
 const STEP: f32 = 0.02;
 const VK_M: u16 = b'M' as u16;
+const VK_E: u16 = b'E' as u16;
 
 thread_local! {
     /// Нельзя держать заимствование во время вызовов, которые синхронно шлют
@@ -133,6 +137,8 @@ pub fn open(anchor: Option<RECT>) -> Result<()> {
             hover: None,
             drag: None,
             focus: None,
+            apo: Apo::open(),
+            view: None,
             last_frame: None,
             shown: 0.0,
             closing: false,
@@ -257,6 +263,8 @@ struct Row {
     /// Ход анимации подсветки от 0 до 1: основное устройство и наведение мыши.
     glow: f32,
     hover: f32,
+    /// Можно ли настроить эквалайзер этого устройства.
+    equalizer: bool,
 }
 
 impl Row {
@@ -265,6 +273,7 @@ impl Row {
         let (level, muted) = (volume.level()?, volume.muted()?);
         let glow = if device.is_default { 1.0 } else { 0.0 };
         Ok(Self {
+            equalizer: apo::installed_on(&device.id),
             device,
             volume,
             level,
@@ -280,6 +289,7 @@ impl Row {
             && self.device.is_default == other.device.is_default
             && self.level == other.level
             && self.muted == other.muted
+            && self.equalizer == other.equalizer
     }
 
     fn set_level(&mut self, level: f32) -> Result<()> {
@@ -327,12 +337,13 @@ enum Hit {
     Name(usize),
     Mute(usize),
     Slider(usize),
+    Equalizer(usize),
 }
 
 impl Hit {
     fn row(self) -> usize {
         match self {
-            Self::Name(i) | Self::Mute(i) | Self::Slider(i) => i,
+            Self::Name(i) | Self::Mute(i) | Self::Slider(i) | Self::Equalizer(i) => i,
         }
     }
 }
@@ -391,6 +402,10 @@ impl Layout {
         self.rect(self.rows[i], PADDING, 0, WIDTH - PADDING, 34)
     }
 
+    fn equalizer(&self, i: usize) -> RECT {
+        self.rect(self.rows[i], WIDTH - 46, 4, WIDTH - 14, 32)
+    }
+
     fn mute(&self, i: usize) -> RECT {
         self.rect(self.rows[i], 12, 34, 44, 64)
     }
@@ -406,7 +421,9 @@ impl Layout {
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
         (0..self.rows.len()).find_map(|i| {
-            if inside(self.name(i)) {
+            if inside(self.equalizer(i)) {
+                Some(Hit::Equalizer(i))
+            } else if inside(self.name(i)) {
                 Some(Hit::Name(i))
             } else if inside(self.mute(i)) {
                 Some(Hit::Mute(i))
@@ -544,6 +561,34 @@ fn depth_inside(x: i32, y: i32, width: i32, height: i32, radius: f32) -> f32 {
     }
 }
 
+fn fill(dc: HDC, rect: RECT, color: COLORREF) {
+    unsafe {
+        let brush = Owned::new(CreateSolidBrush(color));
+        FillRect(dc, &rect, *brush);
+    }
+}
+
+/// Прямоугольник со скруглёнными углами и рамкой.
+fn card(dc: HDC, rect: RECT, color: COLORREF, border: COLORREF, width: i32, round: i32) {
+    unsafe {
+        let brush = Owned::new(CreateSolidBrush(color));
+        let pen = Owned::new(CreatePen(PS_SOLID, width, border));
+        let old_brush = SelectObject(dc, (*brush).into());
+        let old_pen = SelectObject(dc, (*pen).into());
+        let _ = RoundRect(
+            dc,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            round,
+            round,
+        );
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_brush);
+    }
+}
+
 struct Popup {
     hwnd: HWND,
     audio: Audio,
@@ -556,6 +601,10 @@ struct Popup {
     hover: Option<Hit>,
     drag: Option<usize>,
     focus: Option<usize>,
+    /// `None`, если Equalizer APO не установлена.
+    apo: Option<Apo>,
+    /// Открытый эквалайзер вместо списка устройств.
+    view: Option<equalizer::View>,
     /// Время прошлого кадра, пока идёт анимация.
     last_frame: Option<Instant>,
     /// Какую часть пути окно выехало, от 0 до 1.
@@ -701,6 +750,10 @@ impl Popup {
             }
         }
         self.rows = rows;
+        if self.view.is_some() {
+            self.present();
+            return Ok(None);
+        }
         if !changed {
             self.animate();
             return Ok(None);
@@ -730,9 +783,21 @@ impl Popup {
         self.present();
     }
 
+    /// Без Equalizer APO на месте её кнопки остаётся название устройства.
+    fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        match self.layout.hit(x, y) {
+            Some(Hit::Equalizer(i)) if !self.rows[i].equalizer => Some(Hit::Name(i)),
+            hit => hit,
+        }
+    }
+
     fn mouse_down(&mut self, x: i32, y: i32) -> Result<()> {
         self.focus = None;
-        match self.layout.hit(x, y) {
+        if self.view.is_some() {
+            return self.equalizer_down(x, y);
+        }
+        match self.hit(x, y) {
+            Some(Hit::Equalizer(i)) => self.open_equalizer(i),
             Some(Hit::Name(i)) => self.make_default(i)?,
             Some(Hit::Mute(i)) => self.toggle_mute(i),
             Some(Hit::Slider(i)) => {
@@ -746,11 +811,18 @@ impl Popup {
     }
 
     fn mouse_move(&mut self, x: i32, y: i32) {
+        if self.view.is_some() {
+            if let Err(e) = self.equalizer_drag(y) {
+                self.drag = None;
+                show_error(&e);
+            }
+            return;
+        }
         if let Some(i) = self.drag {
             self.set_level(i, self.layout.level_at(i, x));
             return;
         }
-        let hover = self.layout.hit(x, y);
+        let hover = self.hit(x, y);
         if hover != self.hover {
             self.hover = hover;
             self.animate();
@@ -764,14 +836,21 @@ impl Popup {
         let _ = unsafe { TrackMouseEvent(&mut track) };
     }
 
-    fn wheel(&mut self, x: i32, y: i32, notches: f32) {
+    fn wheel(&mut self, x: i32, y: i32, notches: f32) -> Result<()> {
+        if self.view.is_some() {
+            return self.equalizer_wheel(x, y, notches);
+        }
         if let Some(hit) = self.layout.hit(x, y) {
             let i = hit.row();
             self.set_level(i, self.rows[i].level + notches * STEP);
         }
+        Ok(())
     }
 
     fn key(&mut self, key: u16) -> Result<()> {
+        if self.view.is_some() {
+            return self.equalizer_key(key);
+        }
         let Some(last) = self.rows.len().checked_sub(1) else {
             return Ok(());
         };
@@ -785,6 +864,8 @@ impl Popup {
                 self.set_level(i, self.rows[i].level - STEP);
             } else if key == VK_RIGHT.0 {
                 self.set_level(i, self.rows[i].level + STEP);
+            } else if key == VK_E && self.rows[i].equalizer {
+                self.open_equalizer(i);
             } else if key == VK_M {
                 self.toggle_mute(i);
             } else if key == VK_RETURN.0 || key == VK_SPACE.0 {
@@ -803,28 +884,8 @@ impl Popup {
             text,
             ..
         } = self;
-        let fill = |rect: RECT, color| unsafe {
-            let brush = Owned::new(CreateSolidBrush(color));
-            FillRect(dc, &rect, *brush);
-        };
-        let card = |rect: RECT, color, border| unsafe {
-            let brush = Owned::new(CreateSolidBrush(color));
-            let pen = Owned::new(CreatePen(PS_SOLID, layout.px(1), border));
-            let old_brush = SelectObject(dc, (*brush).into());
-            let old_pen = SelectObject(dc, (*pen).into());
-            let round = layout.px(8);
-            let _ = RoundRect(
-                dc,
-                rect.left,
-                rect.top,
-                rect.right,
-                rect.bottom,
-                round,
-                round,
-            );
-            SelectObject(dc, old_pen);
-            SelectObject(dc, old_brush);
-        };
+        let fill = |rect, color| fill(dc, rect, color);
+        let card = |rect, color, border| card(dc, rect, color, border, layout.px(1), layout.px(8));
         let window = RECT {
             left: 0,
             top: 0,
@@ -832,6 +893,10 @@ impl Popup {
             bottom: layout.height,
         };
         fill(window, theme.background);
+        if let Some(view) = &self.view {
+            self.draw_equalizer(dc, view);
+            return;
+        }
 
         if self.rows.is_empty() {
             let empty = text.no_devices;
@@ -874,7 +939,11 @@ impl Popup {
             let name = layout.name(i);
             let label = RECT {
                 left: layout.px(20),
-                right: name.right - layout.px(8),
+                right: if row.equalizer {
+                    layout.equalizer(i).left - layout.px(4)
+                } else {
+                    name.right - layout.px(8)
+                },
                 ..name
             };
             draw_text(
@@ -885,6 +954,27 @@ impl Popup {
                 &row.device.name,
                 DT_LEFT | DT_END_ELLIPSIS,
             );
+
+            if row.equalizer {
+                let button = layout.equalizer(i);
+                if self.hover == Some(Hit::Equalizer(i)) {
+                    let color = theme::mix(theme.hover, theme.background, glow);
+                    card(button, color, color);
+                }
+                let on = self
+                    .apo
+                    .as_ref()
+                    .is_some_and(|a| a.setting(&row.device.id).enabled);
+                let color = if on { theme.accent } else { theme.secondary };
+                draw_text(
+                    dc,
+                    &fonts.icon,
+                    color,
+                    button,
+                    theme::GLYPH_EQUALIZER,
+                    DT_CENTER,
+                );
+            }
 
             let glyph = match (row.device.direction, row.muted) {
                 (Direction::Output, false) => theme::GLYPH_SPEAKER,
@@ -1004,11 +1094,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let mut point = POINT { x, y };
             let _ = unsafe { ScreenToClient(hwnd, &mut point) };
             let notches = f32::from((wparam.0 >> 16) as i16) / 120.0;
-            with_popup(|p| p.wheel(point.x, point.y, notches));
-            None
+            with_popup(|p| p.wheel(point.x, point.y, notches))
         }
         WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => {
-            close();
+            // Из эквалайзера Esc возвращает к списку, из списка закрывает окно.
+            let returned = with_popup(|p| {
+                let open = p.view.is_some();
+                if open {
+                    p.close_equalizer();
+                }
+                open
+            });
+            if returned != Some(true) {
+                close();
+            }
             None
         }
         WM_KEYDOWN => with_popup(|p| p.key(wparam.0 as u16)),
@@ -1049,6 +1148,8 @@ mod tests {
             hover: None,
             drag: None,
             focus: None,
+            apo: None,
+            view: None,
             last_frame: None,
             shown: 1.0,
             closing: false,

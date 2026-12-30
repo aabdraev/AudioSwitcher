@@ -14,6 +14,7 @@ Written in Rust on plain Win32, with no GUI framework. The executable is about 2
 - Popup that slides out from the taskbar and follows the Windows light or dark theme.
 - Tray icon that shows the output volume level and mute state.
 - Optional start with Windows.
+- Per-device 10-band equalizer (requires [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)).
 - English and Russian interface.
 - A command line tool for scripts.
 
@@ -40,6 +41,15 @@ audio-switcher-cli volume <number> <0-100>    set volume
 audio-switcher-cli mute <number> <on|off>     mute or unmute
 audio-switcher-cli default <number>           make the device default
 ```
+
+## Equalizer
+
+Install Equalizer APO, select your devices in its Configurator and restart Windows. Devices
+with it get an equalizer button (or press `E` in the popup). AudioSwitcher writes its settings to
+`AudioSwitcher.txt` in the Equalizer APO config folder and adds one `Include` line to
+`config.txt`, keeping a copy of the original. Filters already in `config.txt` still apply.
+
+<img src="docs/equalizer.png" alt="Equalizer view with ten bands and presets" width="360">
 
 ## Building
 

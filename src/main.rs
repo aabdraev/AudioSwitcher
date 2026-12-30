@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod apo;
 mod autostart;
 mod icon;
 mod popup;

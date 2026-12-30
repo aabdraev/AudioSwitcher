@@ -15,6 +15,8 @@ pub const GLYPH_SPEAKER: &str = "\u{E767}";
 pub const GLYPH_SPEAKER_OFF: &str = "\u{E74F}";
 pub const GLYPH_MIC: &str = "\u{E720}";
 pub const GLYPH_MIC_OFF: &str = "\u{EC54}";
+pub const GLYPH_EQUALIZER: &str = "\u{E9E9}";
+pub const GLYPH_BACK: &str = "\u{E72B}";
 pub const GLYPH_THUMB: &str = "\u{EA3B}";
 
 const TEXT_FACE: &str = "Segoe UI";
